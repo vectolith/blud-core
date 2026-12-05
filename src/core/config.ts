@@ -1,0 +1,83 @@
+import { resolve } from "node:path";
+
+export interface ModelConfig {
+  provider: "openai" | "echo";
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+  maxTokens: number;
+}
+
+export interface AgentConfig {
+  identity: string;
+  maxSteps: number;
+  maxContextMessages: number;
+}
+
+export interface ExecConfig {
+  timeoutMs: number;
+  maxBytes: number;
+}
+
+export interface FetchConfig {
+  timeoutMs: number;
+  maxBytes: number;
+}
+
+export interface Config {
+  host: string;
+  port: number;
+  dataDir: string;
+  workspaceDir: string;
+  apiKey: string;
+  model: ModelConfig;
+  agent: AgentConfig;
+  exec: ExecConfig;
+  fetch: FetchConfig;
+  env: Record<string, string | undefined>;
+}
+
+function int(value: string | undefined, fallback: number): number {
+  if (!value) return fallback;
+  const parsed = Number.parseInt(value, 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+}
+
+const DEFAULT_IDENTITY = [
+  "You are Blud, an agent that gets things done rather than describing them.",
+  "You have a real Linux workspace, shell access, file tools, an HTTP fetcher and a scheduler.",
+  "Be concise and concrete. Never claim an action succeeded unless a tool result says it did.",
+  "Reply in plain text. No markdown headings, no tables."
+].join(" ");
+
+export function loadConfig(env: Record<string, string | undefined> = process.env): Config {
+  const provider = env.BLUD_MODEL_PROVIDER === "echo" ? "echo" : "openai";
+  return {
+    host: env.BLUD_HOST ?? "127.0.0.1",
+    port: int(env.BLUD_PORT, 8080),
+    dataDir: resolve(env.BLUD_DATA_DIR ?? "./data"),
+    workspaceDir: resolve(env.BLUD_WORKSPACE_DIR ?? "./workspace"),
+    apiKey: env.BLUD_API_KEY ?? "",
+    model: {
+      provider,
+      baseUrl: (env.BLUD_MODEL_BASE_URL ?? "https://api.openai.com/v1").replace(/\/+$/, ""),
+      apiKey: env.BLUD_MODEL_API_KEY ?? "",
+      model: env.BLUD_MODEL ?? "gpt-4o-mini",
+      maxTokens: int(env.BLUD_MODEL_MAX_TOKENS, 1200)
+    },
+    agent: {
+      identity: env.BLUD_IDENTITY ?? DEFAULT_IDENTITY,
+      maxSteps: int(env.BLUD_MAX_STEPS, 8),
+      maxContextMessages: int(env.BLUD_MAX_CONTEXT_MESSAGES, 40)
+    },
+    exec: {
+      timeoutMs: int(env.BLUD_EXEC_TIMEOUT_MS, 60000),
+      maxBytes: int(env.BLUD_EXEC_MAX_BYTES, 262144)
+    },
+    fetch: {
+      timeoutMs: int(env.BLUD_FETCH_TIMEOUT_MS, 20000),
+      maxBytes: int(env.BLUD_FETCH_MAX_BYTES, 1048576)
+    },
+    env
+  };
+}

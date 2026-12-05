@@ -1,0 +1,36 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm install --no-audit --no-fund
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Build
+        run: npm run build
+      - name: Test
+        run: npm test
+      - name: Boot smoke test
+        run: |
+          cp .env.example .env
+          echo "BLUD_API_KEY=ci-key" >> .env
+          echo "BLUD_MODEL_PROVIDER=echo" >> .env
+          node dist/src/runtime/main.js &
+          for i in $(seq 1 30); do
+            curl -sf http://127.0.0.1:8080/healthz && break
+            sleep 1
+          done
+          curl -sf -H 'x-blud-key: ci-key' http://127.0.0.1:8080/v1/channels | grep -q '"slack"'
+          curl -sf -X POST http://127.0.0.1:8080/v1/chat -H 'x-blud-key: ci-key' \
+            -H 'content-type: application/json' -d '{"text":"ping"}' | grep -q 'blud echo: ping'

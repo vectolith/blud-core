@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Blud — Channel</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <main class="shell">
+      <section class="card" aria-labelledby="channel-title">
+        <header class="card-head">
+          <h1 id="channel-title">Channel</h1>
+          <p>Where your agent gets surfaced.</p>
+        </header>
+
+        <div class="panel">
+          <div class="panel-head">
+            <svg class="panel-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <path
+                d="M20.5 11.5a8.5 8.5 0 0 1-8.5 8.5H9l-4.2 2.4.9-3.6A8.5 8.5 0 1 1 20.5 11.5Z"
+                stroke="currentColor"
+                stroke-width="1.5"
+                stroke-linejoin="round"
+              />
+            </svg>
+            <span class="panel-title">Chat SDK</span>
+          </div>
+
+          <ul class="channel-grid" id="channel-grid" aria-live="polite"></ul>
+        </div>
+      </section>
+
+      <p class="status" id="status" role="status"></p>
+    </main>
+    <script src="/app.js" type="module"></script>
+  </body>
+</html>

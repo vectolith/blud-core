@@ -3,7 +3,8 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { loadConfig } from "../core/config.js";
-import { FileStore } from "../core/store.js";
+import { FileStore, type Store } from "../core/store.js";
+import { PostgresStore } from "../core/store_pg.js";
 import { SkillIndex } from "../core/skills.js";
 import { ToolRegistry, stringArg, type Tool } from "../core/tools.js";
 import { Scheduler } from "../core/scheduler.js";
@@ -42,7 +43,7 @@ interface MemoryRecord {
 
 const MEMORIES = "memories";
 
-function memoryTools(store: FileStore): Tool[] {
+function memoryTools(store: Store): Tool[] {
   return [
     {
       name: "memory_save",
@@ -97,7 +98,17 @@ async function main(): Promise<void> {
 
   await mkdir(config.workspaceDir, { recursive: true });
   await mkdir(config.dataDir, { recursive: true });
-  const store = new FileStore(join(config.dataDir, "store"));
+  const store: Store =
+    config.store.kind === "postgres"
+      ? new PostgresStore({
+          connectionString: config.store.databaseUrl,
+          poolMax: config.store.poolMax,
+          namespace: config.store.namespace
+        })
+      : new FileStore(join(config.dataDir, "store"));
+  if (config.store.kind === "postgres" && config.store.databaseUrl.length === 0) {
+    throw new Error("BLUD_STORE=postgres needs BLUD_DATABASE_URL (for example postgres://blud:blud@localhost:5432/blud)");
+  }
   await store.init();
 
   const skills = await SkillIndex.load(join(root, "skills"));
@@ -185,6 +196,7 @@ async function main(): Promise<void> {
 
   server.listen(config.port, config.host, () => {
     log("blud runtime listening on http://" + config.host + ":" + config.port);
+    log("store: " + (config.store.kind === "postgres" ? "postgres (" + config.store.namespace + ")" : "file (" + config.dataDir + ")"));
     log("model: " + provider.name + (provider.name === "echo" ? "" : " (" + config.model.model + ")"));
     log("skills: " + skills.list().map((skill) => skill.name).join(", "));
     log("tools: " + tools.names().join(", "));
@@ -194,7 +206,10 @@ async function main(): Promise<void> {
   const shutdown = (signal: string) => {
     log("shutting down on " + signal);
     scheduler.stop();
-    server.close(() => process.exit(0));
+    server.close(async () => {
+      await store.close().catch((error) => log("store close failed: " + String(error)));
+      process.exit(0);
+    });
     setTimeout(() => process.exit(0), 5000).unref();
   };
   process.on("SIGINT", () => shutdown("SIGINT"));

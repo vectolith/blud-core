@@ -1,10 +1,10 @@
 import type { Config } from "./config.js";
-import type { FileStore } from "./store.js";
+import type { Store } from "./store.js";
 import type { ToolSpec } from "./model.js";
 
 export interface ToolContext {
   workspaceDir: string;
-  store: FileStore;
+  store: Store;
   config: Config;
   sessionId?: string;
   signal?: AbortSignal;

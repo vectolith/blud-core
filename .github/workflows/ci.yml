@@ -6,8 +6,24 @@ on:
   pull_request:
 
 jobs:
-  build:
+  test:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: blud
+          POSTGRES_PASSWORD: blud
+          POSTGRES_DB: blud_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U blud -d blud_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      BLUD_TEST_DATABASE_URL: postgres://blud:blud@localhost:5432/blud_test
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -19,18 +35,70 @@ jobs:
         run: npm run typecheck
       - name: Build
         run: npm run build
-      - name: Test
+      - name: Test (file and postgres stores)
         run: npm test
-      - name: Boot smoke test
+
+  smoke:
+    runs-on: ubuntu-latest
+    needs: test
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: blud
+          POSTGRES_PASSWORD: blud
+          POSTGRES_DB: blud
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U blud -d blud"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm install --no-audit --no-fund
+      - run: npm run build
+
+      - name: Boot on postgres, prove a session survives a restart
         run: |
-          cp .env.example .env
-          sed -i 's/^BLUD_MODEL_PROVIDER=.*/BLUD_MODEL_PROVIDER=echo/' .env
-          sed -i 's/^BLUD_API_KEY=.*/BLUD_API_KEY=ci-key/' .env
-          node dist/src/runtime/main.js &
-          for i in $(seq 1 30); do
+          set -euo pipefail
+          export BLUD_HOST=127.0.0.1 BLUD_PORT=8080 BLUD_API_KEY=ci-key
+          export BLUD_MODEL_PROVIDER=echo BLUD_STORE=postgres
+          export BLUD_DATABASE_URL=postgres://blud:blud@localhost:5432/blud
+          export BLUD_DATA_DIR="$PWD/data" BLUD_WORKSPACE_DIR="$PWD/workspace"
+
+          node dist/src/runtime/main.js > daemon.log 2>&1 &
+          pid=$!
+          for i in $(seq 1 40); do
             curl -sf http://127.0.0.1:8080/healthz && break
             sleep 1
           done
+
+          curl -sf http://127.0.0.1:8080/healthz | grep -q '"store":"postgres"'
           curl -sf -H 'x-blud-key: ci-key' http://127.0.0.1:8080/v1/channels | grep -q '"slack"'
-          curl -sf -X POST http://127.0.0.1:8080/v1/chat -H 'x-blud-key: ci-key' \
-            -H 'content-type: application/json' -d '{"text":"ping"}' | grep -q 'blud echo: ping'
+
+          sid=$(curl -sf -X POST http://127.0.0.1:8080/v1/sessions \
+            -H 'x-blud-key: ci-key' -H 'content-type: application/json' \
+            -d '{"channel":"api","externalId":"ci"}' | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>console.log(JSON.parse(s).session.id))")
+          test -n "$sid"
+
+          curl -sf -X POST "http://127.0.0.1:8080/v1/sessions/$sid/messages" \
+            -H 'x-blud-key: ci-key' -H 'content-type: application/json' \
+            -d '{"text":"ping"}' | grep -q 'blud echo: ping'
+
+          kill "$pid"; wait "$pid" || true
+          node dist/src/runtime/main.js > daemon2.log 2>&1 &
+          pid=$!
+          for i in $(seq 1 40); do
+            curl -sf http://127.0.0.1:8080/healthz && break
+            sleep 1
+          done
+
+          curl -sf -H 'x-blud-key: ci-key' http://127.0.0.1:8080/v1/sessions | grep -q "$sid"
+          kill "$pid"; wait "$pid" || true
+          echo "postgres persistence verified across restart"

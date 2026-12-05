@@ -1,0 +1,59 @@
+# Local and production-shaped stack: Blud runtime plus Postgres.
+#
+#   docker compose up -d
+#   curl -s localhost:8080/healthz
+#
+# The runtime applies its own migrations on boot, so the database starts empty
+# and needs no init scripts.
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: blud
+      POSTGRES_PASSWORD: blud
+      POSTGRES_DB: blud
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U blud -d blud"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  blud:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      BLUD_HOST: 0.0.0.0
+      BLUD_PORT: 8080
+      BLUD_API_KEY: change-me
+      BLUD_STORE: postgres
+      BLUD_DATABASE_URL: postgres://blud:blud@postgres:5432/blud
+      BLUD_DB_POOL_MAX: 10
+      BLUD_DATA_DIR: /app/data
+      BLUD_WORKSPACE_DIR: /app/workspace
+      BLUD_MODEL_PROVIDER: echo
+      # BLUD_MODEL_PROVIDER: openai
+      # BLUD_MODEL_BASE_URL: https://api.openai.com/v1
+      # BLUD_MODEL_API_KEY:
+      # BLUD_MODEL: gpt-4o-mini
+    ports:
+      - "8080:8080"
+    volumes:
+      - blud-data:/app/data
+      - blud-workspace:/app/workspace
+    healthcheck:
+      test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:8080/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+volumes:
+  pgdata:
+  blud-data:
+  blud-workspace:

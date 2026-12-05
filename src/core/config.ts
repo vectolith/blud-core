@@ -24,6 +24,17 @@ export interface FetchConfig {
   maxBytes: number;
 }
 
+export type StoreKind = "file" | "postgres";
+
+export interface StoreConfig {
+  kind: StoreKind;
+  /** Required when kind is postgres. */
+  databaseUrl: string;
+  poolMax: number;
+  /** Schema namespace for Postgres tables. */
+  namespace: string;
+}
+
 export interface Config {
   host: string;
   port: number;
@@ -34,6 +45,7 @@ export interface Config {
   agent: AgentConfig;
   exec: ExecConfig;
   fetch: FetchConfig;
+  store: StoreConfig;
   env: Record<string, string | undefined>;
 }
 
@@ -52,6 +64,8 @@ const DEFAULT_IDENTITY = [
 
 export function loadConfig(env: Record<string, string | undefined> = process.env): Config {
   const provider = env.BLUD_MODEL_PROVIDER === "echo" ? "echo" : "openai";
+  const kind: StoreKind = env.BLUD_STORE === "postgres" ? "postgres" : "file";
+
   return {
     host: env.BLUD_HOST ?? "127.0.0.1",
     port: int(env.BLUD_PORT, 8080),
@@ -77,6 +91,12 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     fetch: {
       timeoutMs: int(env.BLUD_FETCH_TIMEOUT_MS, 20000),
       maxBytes: int(env.BLUD_FETCH_MAX_BYTES, 1048576)
+    },
+    store: {
+      kind,
+      databaseUrl: env.BLUD_DATABASE_URL ?? "",
+      poolMax: int(env.BLUD_DB_POOL_MAX, 10),
+      namespace: env.BLUD_DB_NAMESPACE ?? "blud"
     },
     env
   };

@@ -5,6 +5,24 @@ export interface Entity {
   id: string;
 }
 
+/**
+ * Durable key-value store, one logical table per agent concept.
+ *
+ * Two implementations ship: FileStore (append-only JSONL on the local disk) and
+ * PostgresStore (jsonb rows). Everything above this interface is storage
+ * agnostic, so swapping backends never touches agent, channel or server code.
+ */
+export interface Store {
+  init(): Promise<void>;
+  put<T extends Entity>(table: string, value: T): Promise<T>;
+  get<T extends Entity>(table: string, id: string): Promise<T | undefined>;
+  list<T extends Entity>(table: string): Promise<T[]>;
+  remove(table: string, id: string): Promise<boolean>;
+  compact(table: string): Promise<number>;
+  drop(table: string): Promise<void>;
+  close(): Promise<void>;
+}
+
 interface LogRecord {
   op?: string;
   id?: string;
@@ -18,7 +36,7 @@ interface LogRecord {
  * tear the final line; torn lines are skipped on load. Compaction rewrites the
  * live set into a temp file and atomically renames it over the log.
  */
-export class FileStore {
+export class FileStore implements Store {
   private readonly root: string;
   private readonly tables = new Map<string, Map<string, Entity>>();
 
@@ -115,5 +133,10 @@ export class FileStore {
   async drop(table: string): Promise<void> {
     this.tables.delete(table);
     await unlink(this.logPath(table)).catch(() => undefined);
+  }
+
+  /** Nothing to release for a file store; present to share the Store contract. */
+  async close(): Promise<void> {
+    this.tables.clear();
   }
 }

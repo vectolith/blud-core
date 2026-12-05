@@ -64,10 +64,10 @@ GET /v1/channels.
 
 | Channel | Transport | Inbound verification |
 | --- | --- | --- |
-| Slack | chat-sdk | X-Slack-Signature HMAC-SHA256 + 5 minute timestamp window |
-| Google Chat | chat-sdk | Google-signed JWT via oauth2 certs |
-| Discord | chat-sdk | Ed25519 X-Signature-Ed25519 over timestamp + body |
-| Microsoft Teams | chat-sdk | Bot Framework JWT via OpenID metadata |
+| Slack | webhook | X-Slack-Signature HMAC-SHA256 + 5 minute timestamp window |
+| Google Chat | webhook | Google-signed JWT via oauth2 certs |
+| Discord | webhook | Ed25519 X-Signature-Ed25519 over timestamp + body |
+| Microsoft Teams | webhook | Bot Framework JWT via OpenID metadata |
 | Web Chat | websocket | bearer key |
 | WhatsApp | webhook | X-Hub-Signature-256 HMAC-SHA256 |
 | API | http | bearer key |
@@ -90,15 +90,37 @@ traffic.
     skills/          markdown skills
     test/            node:test suite
 
-## Store
+## Storage
 
-data/store/TABLE/log.jsonl — append-only JSON lines, fsynced per write, indexed
-in memory, compactable. Single-node by design; the FileStore interface is the
-seam a Postgres implementation would sit behind.
+Two backends behind one interface (src/core/store.ts). Everything above it —
+agent, channels, scheduler, server — is storage agnostic.
+
+File (default, BLUD_STORE=file): data/store/TABLE/log.jsonl, append-only JSON
+lines, fsynced per write, indexed in memory, compactable. Zero dependencies,
+single node, and it survives a process crash: only a torn final line can be
+lost and it is skipped on load.
+
+Postgres (BLUD_STORE=postgres plus BLUD_DATABASE_URL): one physical table of
+jsonb rows per namespace, which means a new agent table never needs DDL or a
+migration. set BLUD_DB_POOL_MAX for the pool size and BLUD_DB_NAMESPACE to keep
+several installs in one database. Migrations run on boot inside a
+pg_advisory_xact_lock, so any number of replicas can start at once and exactly
+one applies each migration. The health endpoint reports the live backend:
+
+    curl -s localhost:8080/healthz
+    {"ok":true,"version":"0.1.0","store":"postgres","uptimeSeconds":12}
+
+Both backends are exercised by the same contract suite, so they cannot drift:
+
+    npm test                                              # file store only
+    BLUD_TEST_DATABASE_URL=postgres://blud:blud@127.0.0.1:5432/blud_test npm test
+
+Docker: docker compose up -d brings up Postgres with a health check, the
+runtime wired to it, and health-checked containers.
 
 ## Tests
 
-    npm test
-
-Covers store durability and compaction, cron parsing and dedupe, exec timeouts
-and output caps, workspace path escapes, and a full agent tool loop.
+Covers the storage contract on both backends (round trip, upsert, insertion
+order, remove, compact, drop, reopen, torn-line recovery, migration
+idempotency), cron parsing and dedupe, exec timeouts and output caps, workspace
+path escapes, and a full agent tool loop.

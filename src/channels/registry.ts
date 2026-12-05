@@ -1,4 +1,4 @@
-import type { FileStore } from "../core/store.js";
+import type { Store } from "../core/store.js";
 import type { ChannelDefinition, ChannelId } from "./types.js";
 
 export const CHANNELS: ChannelDefinition[] = [
@@ -86,10 +86,10 @@ export const CHANNEL_STATE_TABLE = "channels";
 
 /** Enabled flags live in the store so the console can toggle them. */
 export class ChannelRegistry {
-  private readonly store: FileStore;
+  private readonly store: Store;
   private readonly definitions = new Map<ChannelId, ChannelDefinition>();
 
-  constructor(store: FileStore) {
+  constructor(store: Store) {
     this.store = store;
     for (const definition of CHANNELS) this.definitions.set(definition.id, definition);
   }

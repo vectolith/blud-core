@@ -3,7 +3,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { extname, join, resolve } from "node:path";
 import type { Agent, AgentEvent, SessionRecord } from "../core/agent.js";
 import type { Config } from "../core/config.js";
-import type { FileStore } from "../core/store.js";
+import type { Store } from "../core/store.js";
 import type { ToolRegistry } from "../core/tools.js";
 import type { SkillIndex } from "../core/skills.js";
 import type { Scheduler } from "../core/scheduler.js";
@@ -28,7 +28,7 @@ export const JOBS = "jobs";
 
 export interface ServerDeps {
   config: Config;
-  store: FileStore;
+  store: Store;
   agent: Agent;
   tools: ToolRegistry;
   skills: SkillIndex;
@@ -105,7 +105,12 @@ export function createRuntimeServer(deps: ServerDeps): Server {
 
     try {
       if (path === "/healthz") {
-        json(res, 200, { ok: true, version: "0.1.0", uptimeSeconds: Math.round(process.uptime()) });
+        json(res, 200, {
+          ok: true,
+          version: "0.2.0",
+          store: config.store.kind,
+          uptimeSeconds: Math.round(process.uptime())
+        });
         return;
       }
 

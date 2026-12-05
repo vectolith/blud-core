@@ -1,5 +1,5 @@
 import type { Config } from "./config.js";
-import type { FileStore } from "./store.js";
+import type { Store } from "./store.js";
 import type { ToolContext, ToolRegistry } from "./tools.js";
 import type { ChatMessage, ModelProvider, ToolCall } from "./model.js";
 import type { SkillIndex } from "./skills.js";
@@ -27,7 +27,7 @@ export type AgentEvent =
 
 export interface AgentDeps {
   config: Config;
-  store: FileStore;
+  store: Store;
   tools: ToolRegistry;
   provider: ModelProvider;
   skills: SkillIndex;

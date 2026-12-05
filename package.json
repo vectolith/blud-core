@@ -15,7 +15,7 @@
     "build": "tsc -b packages/core packages/skills packages/computer packages/transport packages/transports packages/runtime && cp packages/computer/src/runner.mjs packages/computer/dist/src/runner.mjs",
     "clean": "tsc -b --clean packages/*",
     "start": "node packages/runtime/dist/src/main.js",
-    "test": "node --test packages/computer/dist/test/*.test.js packages/core/dist/test/*.test.js packages/runtime/dist/test/*.test.js",
+    "test": "node --test packages/computer/dist/test/*.test.js packages/transports/dist/test/*.test.js packages/core/dist/test/*.test.js packages/runtime/dist/test/*.test.js",
     "typecheck": "tsc -b --force packages/core packages/skills packages/computer packages/transport packages/transports packages/runtime",
     "depcruise": "depcruise packages --config .dependency-cruiser.cjs",
     "check": "npm run typecheck && npm test && npm run depcruise"

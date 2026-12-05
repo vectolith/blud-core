@@ -13,6 +13,7 @@ import { EchoModel, OpenAICompatibleModel, type ModelProvider } from "@blud/core
 import { newId, nowIso } from "@blud/core/ids.js";
 import { ChannelRegistry } from "./channel-registry.js";
 import { buildAdapters } from "@blud/transports/adapters.js";
+import { SlackSocketTransport } from "@blud/transports/slack-socket.js";
 import { registerComputerTools } from "@blud/core/tools/builtin.js";
 import { registerSkillTools } from "@blud/core/tools/skills-tools.js";
 import { createRuntimeServer, JOBS, type JobRecord } from "./server.js";
@@ -90,9 +91,48 @@ function memoryTools(store: Store): Tool[] {
   ];
 }
 
+const SLACK_VARS = ["SLACK_BOT_TOKEN", "SLACK_APP_TOKEN", "SLACK_SIGNING_SECRET"] as const;
+
+/**
+ * Fail loudly and usefully when socket mode is asked for without credentials,
+ * then prove the tokens actually work before the worker claims to be up.
+ */
+async function slackPreflight(log: (message: string) => void): Promise<void> {
+  const missing = SLACK_VARS.filter((name) => (process.env[name] ?? "").trim().length === 0);
+  if (missing.length > 0) {
+    throw new Error("socket mode is not configured: missing " + missing.join(", ") +
+      " (bot token with chat:write, app-level token with connections:write, signing secret)");
+  }
+
+  const authResponse = await fetch("https://slack.com/api/auth.test", {
+    method: "POST",
+    headers: { authorization: "Bearer " + process.env.SLACK_BOT_TOKEN }
+  });
+  const auth = (await authResponse.json()) as { ok?: boolean; error?: string; team?: string; user?: string; bot_id?: string };
+  if (!auth.ok) throw new Error("SLACK_BOT_TOKEN rejected by auth.test: " + (auth.error ?? authResponse.status));
+  log("slack auth ok: team=" + (auth.team ?? "?") + " user=" + (auth.user ?? "?") + " bot_id=" + (auth.bot_id ?? "?"));
+
+  const connResponse = await fetch("https://slack.com/api/apps.connections.open", {
+    method: "POST",
+    headers: {
+      authorization: "Bearer " + process.env.SLACK_APP_TOKEN,
+      "content-type": "application/x-www-form-urlencoded"
+    }
+  });
+  const conn = (await connResponse.json()) as { ok?: boolean; error?: string; url?: string };
+  if (!conn.ok || !conn.url) throw new Error("SLACK_APP_TOKEN rejected by apps.connections.open: " + (conn.error ?? connResponse.status));
+  log("slack socket url granted");
+}
+
 async function main(): Promise<void> {
   const root = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
   await loadEnvFile(join(root, ".env"));
+  const checkOnly = process.argv.includes("--check");
+  if (checkOnly) {
+    await slackPreflight((message) => console.log("[check] " + message));
+    console.log("[check] ok");
+    return;
+  }
 
   const config = loadConfig();
   const log = (message: string) => console.log("[" + new Date().toISOString() + "] " + message);
@@ -195,6 +235,50 @@ async function main(): Promise<void> {
     log
   });
 
+  // Socket mode: no inbound HTTP at all, so it rides the same agent loop here
+  // rather than through /v1/webhooks. Drained on a timer, one turn at a time.
+  const appToken = (process.env.SLACK_APP_TOKEN ?? "").trim();
+  let socketTransport: SlackSocketTransport | undefined;
+  let pumpTimer: ReturnType<typeof setInterval> | undefined;
+  if (appToken.length > 0) {
+    await slackPreflight(log);
+    socketTransport = new SlackSocketTransport({
+      botToken: process.env.SLACK_BOT_TOKEN ?? "",
+      signingSecret: process.env.SLACK_SIGNING_SECRET ?? "",
+      ...(process.env.SLACK_BOT_USER_ID ? { botUserId: process.env.SLACK_BOT_USER_ID } : {}),
+      appToken,
+      log
+    });
+    const socket = socketTransport;
+
+    let pumping = false;
+    const pump = async (): Promise<void> => {
+      if (pumping) return;
+      pumping = true;
+      try {
+        for (const message of socket.drain()) {
+          try {
+            const session = await agent.sessionFor(message.channel, message.externalId, ["computer"]);
+            let reply = "";
+            await agent.run(session.id, message.text, (event) => {
+              if (event.type === "message" && event.message.role === "assistant") reply = event.message.content;
+            });
+            if (reply.trim().length > 0) await socket.send(message.replyTo, reply);
+            else log("slack: empty reply for " + message.externalId);
+          } catch (error) {
+            log("slack turn failed for " + message.externalId + ": " + String(error));
+          }
+        }
+      } finally {
+        pumping = false;
+      }
+    };
+
+    await socket.open();
+    pumpTimer = setInterval(() => void pump(), 250);
+    log("slack socket mode active (ack then run)");
+  }
+
   server.listen(config.port, config.host, () => {
     log("blud runtime listening on http://" + config.host + ":" + config.port);
     log("store: " + (config.store.kind === "postgres" ? "postgres (" + config.store.namespace + ")" : "file (" + config.dataDir + ")"));
@@ -206,6 +290,8 @@ async function main(): Promise<void> {
 
   const shutdown = (signal: string) => {
     log("shutting down on " + signal);
+    if (pumpTimer) clearInterval(pumpTimer);
+    socketTransport?.close();
     scheduler.stop();
     server.close(async () => {
       await store.close().catch((error) => log("store close failed: " + String(error)));

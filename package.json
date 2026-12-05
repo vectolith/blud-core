@@ -18,7 +18,8 @@
     "test": "node --test packages/computer/dist/test/*.test.js packages/transports/dist/test/*.test.js packages/core/dist/test/*.test.js packages/runtime/dist/test/*.test.js",
     "typecheck": "tsc -b --force packages/core packages/skills packages/computer packages/transport packages/transports packages/runtime",
     "depcruise": "depcruise packages --config .dependency-cruiser.cjs",
-    "check": "npm run typecheck && npm test && npm run depcruise"
+    "check": "npm run typecheck && npm test && npm run depcruise",
+    "start:check": "node packages/runtime/dist/src/main.js --check"
   },
   "devDependencies": {
     "@types/node": "^22.7.5",

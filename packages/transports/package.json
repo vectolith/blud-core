@@ -1,0 +1,22 @@
+{
+  "name": "@blud/transports",
+  "version": "0.3.0",
+  "private": false,
+  "type": "module",
+  "main": "./dist/src/index.js",
+  "types": "./dist/src/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/src/index.d.ts",
+      "default": "./dist/src/index.js"
+    },
+    "./*.js": {
+      "types": "./dist/src/*.d.ts",
+      "default": "./dist/src/*.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "dependencies": {
+    "@blud/transport": "0.3.0"
+  }
+}

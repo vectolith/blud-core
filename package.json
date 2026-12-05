@@ -1,23 +1,29 @@
 {
   "name": "blud",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
-  "description": "Blud agent runtime: an own-runtime agent platform with channels, skills, tools, computer and scheduling.",
+  "description": "Blud agent runtime: packaged as @blud/transport, @blud/transports, @blud/computer, @blud/skills, @blud/core and @blud/runtime.",
   "license": "SEE LICENSE IN LICENSE",
   "engines": {
     "node": ">=22"
   },
+  "workspaces": [
+    "packages/*"
+  ],
   "scripts": {
-    "build": "tsc -p tsconfig.json",
-    "start": "node dist/src/runtime/main.js",
-    "dev": "node --watch dist/src/runtime/main.js",
-    "test": "node --test \"dist/test/*.test.js\"",
-    "typecheck": "tsc -p tsconfig.json --noEmit"
+    "build": "tsc -b packages/core packages/skills packages/computer packages/transport packages/transports packages/runtime && cp packages/computer/src/runner.mjs packages/computer/dist/src/runner.mjs",
+    "clean": "tsc -b --clean packages/*",
+    "start": "node packages/runtime/dist/src/main.js",
+    "test": "node --test packages/computer/dist/test/*.test.js packages/core/dist/test/*.test.js packages/runtime/dist/test/*.test.js",
+    "typecheck": "tsc -b --force packages/core packages/skills packages/computer packages/transport packages/transports packages/runtime",
+    "depcruise": "depcruise packages --config .dependency-cruiser.cjs",
+    "check": "npm run typecheck && npm test && npm run depcruise"
   },
   "devDependencies": {
     "@types/node": "^22.7.5",
     "@types/pg": "^8.23.1",
+    "dependency-cruiser": "^16.4.2",
     "typescript": "^5.6.3"
   },
   "dependencies": {

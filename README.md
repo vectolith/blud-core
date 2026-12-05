@@ -124,3 +124,29 @@ Covers the storage contract on both backends (round trip, upsert, insertion
 order, remove, compact, drop, reopen, torn-line recovery, migration
 idempotency), cron parsing and dedupe, exec timeouts and output caps, workspace
 path escapes, and a full agent tool loop.
+
+## Packages
+
+The runtime is six packages with one direction of dependency, enforced by
+.dependency-cruiser.cjs in CI (npm run depcruise) rather than by convention:
+
+| Package | Holds | May import |
+|---|---|---|
+| @blud/transport | Transport, InboundMessage, ChannelDefinition - types only | nothing in the workspace |
+| @blud/transports | webhook adapters, Telegram, dev HTTP | @blud/transport |
+| @blud/computer | shell, files, HTTP fetch, code sandbox in its own process | nothing in the workspace |
+| @blud/skills | skill registry: listSkills(), loadSkills(), markdown loader | nothing in the workspace |
+| @blud/core | message loop, sessions, model providers, stores, tools, scheduler | @blud/skills, @blud/computer |
+| @blud/runtime | wiring, HTTP server, channel registry | everything above |
+
+A transport adapter may not import @blud/core: the runtime wires transport to core, so a
+channel cannot reach into the agent loop. npm run build && npm test && npm run depcruise is
+the whole check.
+
+### Skills as code, not prose
+
+A skill is { name, description, instructions, functions, loadWhen }. Routing only sees
+listSkills() (name, description, loadWhen); loadSkills(names) returns the instructions and
+the function list, and run_code hands the model a sandbox where only those functions exist
+as globals. call_skill_function stays as the JSON-tool path for small models. State written
+inside a run (stash('key', value)) is persisted per conversation and readable on a later turn.

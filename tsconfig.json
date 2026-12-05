@@ -1,18 +1,23 @@
 {
-  "compilerOptions": {
-    "target": "ES2022",
-    "module": "NodeNext",
-    "moduleResolution": "NodeNext",
-    "lib": ["ES2023"],
-    "strict": true,
-    "noImplicitOverride": true,
-    "noFallthroughCasesInSwitch": true,
-    "forceConsistentCasingInFileNames": true,
-    "skipLibCheck": true,
-    "outDir": "dist",
-    "rootDir": ".",
-    "sourceMap": false,
-    "resolveJsonModule": true
-  },
-  "include": ["src/**/*.ts", "test/**/*.ts"]
+  "files": [],
+  "references": [
+    {
+      "path": "packages/transport"
+    },
+    {
+      "path": "packages/computer"
+    },
+    {
+      "path": "packages/skills"
+    },
+    {
+      "path": "packages/transports"
+    },
+    {
+      "path": "packages/core"
+    },
+    {
+      "path": "packages/runtime"
+    }
+  ]
 }

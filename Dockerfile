@@ -17,4 +17,4 @@ COPY skills ./skills
 RUN useradd -m -u 10001 blud && mkdir -p /app/data /app/workspace && chown -R blud /app
 USER blud
 EXPOSE 8080
-CMD ["node", "dist/src/runtime/main.js"]
+CMD ["node", "packages/runtime/dist/src/main.js"]

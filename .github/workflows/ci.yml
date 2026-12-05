@@ -24,8 +24,8 @@ jobs:
       - name: Boot smoke test
         run: |
           cp .env.example .env
-          echo "BLUD_API_KEY=ci-key" >> .env
-          echo "BLUD_MODEL_PROVIDER=echo" >> .env
+          sed -i 's/^BLUD_MODEL_PROVIDER=.*/BLUD_MODEL_PROVIDER=echo/' .env
+          sed -i 's/^BLUD_API_KEY=.*/BLUD_API_KEY=ci-key/' .env
           node dist/src/runtime/main.js &
           for i in $(seq 1 30); do
             curl -sf http://127.0.0.1:8080/healthz && break

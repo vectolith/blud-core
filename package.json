@@ -6,7 +6,7 @@
   "description": "Blud agent runtime: an own-runtime agent platform with channels, skills, tools, computer and scheduling.",
   "license": "SEE LICENSE IN LICENSE",
   "engines": {
-    "node": ">=22"
+    "node": ">=26"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",

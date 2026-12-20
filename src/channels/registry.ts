@@ -61,6 +61,13 @@ export const CHANNELS: ChannelDefinition[] = [
     capabilities: ["sms", "mms", "twiml"]
   },
   {
+    id: "imessage",
+    label: "iMessage",
+    transport: "webhook",
+    defaultEnabled: true,
+    capabilities: ["messages", "status-callbacks", "sendblue"]
+  },
+  {
     id: "cron",
     label: "Cron",
     transport: "schedule",

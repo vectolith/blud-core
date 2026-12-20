@@ -76,16 +76,41 @@ export function minuteKey(date: Date): string {
   );
 }
 
-/** Fires cron entries at most once per matching wall-clock minute. */
+/**
+ * Cross-replica singleton gate. When several processes share one store, each
+ * tick asks the store to claim the (job, minute) slot; only the winner runs it.
+ */
+export interface LeaseProvider {
+  /** Return true if this owner now holds the lease until leasedUntil. */
+  claim(key: string, owner: string, leasedUntil: Date): Promise<boolean>;
+  release(key: string, owner: string): Promise<void>;
+}
+
+/**
+ * Fires cron entries at most once per matching wall-clock minute. With a
+ * LeaseProvider attached that guarantee holds across replicas too: a job fires
+ * on exactly one node per matching minute.
+ */
 export class Scheduler {
   private readonly entries = new Map<string, CronEntry>();
   private readonly tickMs: number;
   private readonly onError: (id: string, error: unknown) => void;
+  private readonly lease?: LeaseProvider;
+  readonly owner: string;
   private timer?: NodeJS.Timeout;
 
-  constructor(options: { tickMs?: number; onError?: (id: string, error: unknown) => void } = {}) {
+  constructor(
+    options: {
+      tickMs?: number;
+      onError?: (id: string, error: unknown) => void;
+      lease?: LeaseProvider;
+      owner?: string;
+    } = {}
+  ) {
     this.tickMs = options.tickMs ?? 15000;
     this.onError = options.onError ?? (() => undefined);
+    this.lease = options.lease;
+    this.owner = options.owner ?? process.pid + "-" + Math.random().toString(36).slice(2, 10);
   }
 
   schedule(id: string, expression: string, onFire: () => Promise<void>): void {
@@ -104,9 +129,9 @@ export class Scheduler {
 
   start(): void {
     if (this.timer) return;
-    this.timer = setInterval(() => this.tick(), this.tickMs);
+    this.timer = setInterval(() => void this.tick(), this.tickMs);
     this.timer.unref?.();
-    this.tick();
+    void this.tick();
   }
 
   stop(): void {
@@ -114,8 +139,11 @@ export class Scheduler {
     this.timer = undefined;
   }
 
-  tick(now: Date = new Date()): void {
+  async tick(now: Date = new Date()): Promise<void> {
     const key = minuteKey(now);
+    // A lease lasts longer than one tick so a second instance cannot slip in
+    // between two ticks of the holder; a crashed holder's lease still expires.
+    const leasedUntil = new Date(now.getTime() + Math.max(this.tickMs * 4, 65_000));
     for (const entry of this.entries.values()) {
       if (entry.running) continue;
       if (entry.lastFiredKey === key) continue;
@@ -127,6 +155,17 @@ export class Scheduler {
         continue;
       }
       if (!match) continue;
+
+      if (this.lease) {
+        let claimed = false;
+        try {
+          claimed = await this.lease.claim(entry.id + "@" + key, this.owner, leasedUntil);
+        } catch (error) {
+          this.onError(entry.id, error);
+          continue;
+        }
+        if (!claimed) continue;
+      }
 
       entry.lastFiredKey = key;
       entry.running = true;

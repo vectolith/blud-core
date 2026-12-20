@@ -15,6 +15,8 @@ import { ChannelRegistry } from "../channels/registry.js";
 import { buildAdapters } from "../channels/adapters.js";
 import { registerComputerTools } from "../tools/builtin.js";
 import { createRuntimeServer, JOBS, type JobRecord } from "./server.js";
+import { TenantService } from "../core/tenant.js";
+import { ModelRouter } from "../core/router.js";
 
 /** Minimal .env loader: KEY=value lines, # comments, optional quotes. */
 async function loadEnvFile(path: string): Promise<void> {
@@ -116,7 +118,15 @@ async function main(): Promise<void> {
   registerComputerTools(tools);
   for (const tool of memoryTools(store)) tools.register(tool);
 
-  const scheduler = new Scheduler({ onError: (id, error) => log("scheduler " + id + " failed: " + String(error)) });
+  const scheduler = new Scheduler({
+    onError: (id, error) => log("scheduler " + id + " failed: " + String(error)),
+    // Cross-replica singleton: with Postgres this claims a row per (job, minute)
+    // so a recurring job fires once, not once per replica.
+    lease: {
+      claim: (key, owner, leasedUntil) => store.claimLease(key, owner, leasedUntil),
+      release: (key, owner) => store.releaseLease(key, owner)
+    }
+  });
 
   tools.register({
     name: "schedule_create",
@@ -181,6 +191,27 @@ async function main(): Promise<void> {
   }
   scheduler.start();
 
+  let tenant: TenantService | undefined;
+  let router: ModelRouter | undefined;
+  if (config.store.kind === "postgres") {
+    if (config.pool.enabled) {
+      log(
+        "warning: BLUD_MODEL_POOL_ENABLED is on. Free provider tiers are NOT licensed for resale to third parties; only use paid keys with resale terms."
+      );
+    }
+    if (config.byok.enabled && config.byok.encryptionSecret.length === 0) {
+      log("warning: BLUD_KEY_ENCRYPTION_SECRET is empty; BYOK keys are encrypted with a zero key. Set a 32-byte base64 secret.");
+    }
+    tenant = new TenantService({
+      connectionString: config.store.databaseUrl,
+      namespace: config.store.namespace,
+      poolMax: config.store.poolMax,
+      encryptionSecret: config.byok.encryptionSecret
+    });
+    await tenant.init();
+    router = new ModelRouter({ config, tenant, log, benchPath: join(root, "bench", "results.json") });
+  }
+
   const server = createRuntimeServer({
     config,
     store,
@@ -191,7 +222,9 @@ async function main(): Promise<void> {
     adapters,
     scheduler,
     consoleDir: join(root, "console"),
-    log
+    log,
+    ...(tenant ? { tenant } : {}),
+    ...(router ? { router } : {})
   });
 
   server.listen(config.port, config.host, () => {
@@ -207,6 +240,7 @@ async function main(): Promise<void> {
     log("shutting down on " + signal);
     scheduler.stop();
     server.close(async () => {
+      await tenant?.close().catch((error) => log("tenant close failed: " + String(error)));
       await store.close().catch((error) => log("store close failed: " + String(error)));
       process.exit(0);
     });

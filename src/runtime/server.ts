@@ -11,6 +11,10 @@ import type { ChannelAdapter } from "../channels/types.js";
 import type { ChannelRegistry } from "../channels/registry.js";
 import { verifyLinearSignature } from "../channels/adapters.js";
 import { newId, nowIso } from "../core/ids.js";
+import type { SessionContext, TenantService } from "../core/tenant.js";
+import { BYOK_PROVIDERS } from "../core/tenant.js";
+import { AllRoutesFailedError, NoModelKeyError, type ModelRouter } from "../core/router.js";
+import { OpenAICompatibleModel } from "../core/model.js";
 
 const MAX_BODY_BYTES = 1024 * 1024;
 
@@ -37,6 +41,27 @@ export interface ServerDeps {
   scheduler: Scheduler;
   consoleDir: string;
   log: (message: string) => void;
+  /** Multi-tenant identity + BYOK. Only present when the store is Postgres. */
+  tenant?: TenantService;
+  /** Routes model calls: self ASH/FYR first, then BYOK, then pool. */
+  router?: ModelRouter;
+}
+
+const SESSION_COOKIE = "blud_session";
+
+function parseCookies(header: string | undefined): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!header) return out;
+  for (const part of header.split(";")) {
+    const index = part.indexOf("=");
+    if (index <= 0) continue;
+    out[part.slice(0, index).trim()] = decodeURIComponent(part.slice(index + 1).trim());
+  }
+  return out;
+}
+
+function sessionCookie(token: string, maxAgeSeconds: number): string {
+  return SESSION_COOKIE + "=" + encodeURIComponent(token) + "; Path=/; HttpOnly; SameSite=Lax; Max-Age=" + maxAgeSeconds;
 }
 
 const MIME: Record<string, string> = {
@@ -78,6 +103,8 @@ function bearer(req: IncomingMessage): string {
 
 export function createRuntimeServer(deps: ServerDeps): Server {
   const { config, store, agent, tools, skills, channels, adapters, scheduler, consoleDir } = deps;
+  const tenant = deps.tenant;
+  const router = deps.router;
 
   const authorized = (req: IncomingMessage): boolean => {
     if (config.apiKey.length === 0) return true;
@@ -112,6 +139,148 @@ export function createRuntimeServer(deps: ServerDeps): Server {
           uptimeSeconds: Math.round(process.uptime())
         });
         return;
+      }
+
+      if (path.startsWith("/api/")) {
+        const readSession = async (req: IncomingMessage): Promise<SessionContext | undefined> => {
+          const token = parseCookies(req.headers.cookie)[SESSION_COOKIE];
+          return tenant && token ? tenant.session(token) : undefined;
+        };
+        const requireSession = async (req: IncomingMessage): Promise<SessionContext | undefined> => {
+          const ctx = await readSession(req);
+          if (!ctx) json(res, 401, { error: "unauthenticated" });
+          return ctx;
+        };
+
+        if (!tenant) {
+          json(res, 503, { error: "tenant features require BLUD_STORE=postgres" });
+          return;
+        }
+
+        try {
+          if (path === "/api/auth/signup" && method === "POST") {
+            const body = JSON.parse(await readBody(req)) as { email?: string; password?: string };
+            const result = await tenant.signup(body.email ?? "", body.password ?? "");
+            res.setHeader("set-cookie", sessionCookie(result.token, 7 * 24 * 60 * 60));
+            json(res, 201, { user: { id: result.ctx.userId, email: result.ctx.email }, tenantId: result.ctx.tenantId });
+            return;
+          }
+
+          if (path === "/api/auth/login" && method === "POST") {
+            const body = JSON.parse(await readBody(req)) as { email?: string; password?: string };
+            const result = await tenant.login(body.email ?? "", body.password ?? "");
+            if (!result) {
+              json(res, 401, { error: "invalid credentials" });
+              return;
+            }
+            res.setHeader("set-cookie", sessionCookie(result.token, 7 * 24 * 60 * 60));
+            json(res, 200, { user: { id: result.ctx.userId, email: result.ctx.email }, tenantId: result.ctx.tenantId });
+            return;
+          }
+
+          if (path === "/api/auth/logout" && method === "POST") {
+            const token = parseCookies(req.headers.cookie)[SESSION_COOKIE];
+            if (token) await tenant.logout(token);
+            res.setHeader("set-cookie", SESSION_COOKIE + "=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0");
+            json(res, 200, { ok: true });
+            return;
+          }
+
+          if (path === "/api/me" && method === "GET") {
+            const ctx = await requireSession(req);
+            if (!ctx) return;
+            json(res, 200, { user: { id: ctx.userId, email: ctx.email }, tenantId: ctx.tenantId });
+            return;
+          }
+
+          if (path === "/api/keys" && method === "GET") {
+            const ctx = await requireSession(req);
+            if (!ctx) return;
+            json(res, 200, { keys: await tenant.listKeys(ctx) });
+            return;
+          }
+
+          if (path === "/api/keys" && method === "POST") {
+            const ctx = await requireSession(req);
+            if (!ctx) return;
+            const body = JSON.parse(await readBody(req)) as { provider?: string; key?: string };
+            const provider = body.provider ?? "";
+            const secret = (body.key ?? "").trim();
+            const meta = BYOK_PROVIDERS[provider];
+            if (!meta) {
+              json(res, 400, { error: "unsupported provider", providers: Object.keys(BYOK_PROVIDERS) });
+              return;
+            }
+            if (secret.length < 20) {
+              json(res, 400, { error: "key looks too short for " + provider });
+              return;
+            }
+            const ping = new OpenAICompatibleModel({
+              baseUrl: meta.baseUrl,
+              apiKey: secret,
+              model: meta.defaultModel,
+              maxTokens: 1
+            });
+            try {
+              await ping.complete({ messages: [{ role: "user", content: "ping" }], tools: [] });
+            } catch (error) {
+              json(res, 400, { error: "provider rejected the key: " + (error as Error).message });
+              return;
+            }
+            const saved = await tenant.putKey(ctx, provider, secret);
+            json(res, 201, { key: saved });
+            return;
+          }
+
+          const keyDelete = /^\/api\/keys\/([a-z0-9-]+)$/.exec(path);
+          if (keyDelete && method === "DELETE") {
+            const ctx = await requireSession(req);
+            if (!ctx) return;
+            const removed = await tenant.revokeKey(ctx, keyDelete[1] as string);
+            json(res, removed ? 200 : 404, { removed });
+            return;
+          }
+
+          if (path === "/api/usage" && method === "GET") {
+            const ctx = await requireSession(req);
+            if (!ctx) return;
+            json(res, 200, { usage: await tenant.usage(ctx) });
+            return;
+          }
+
+          if (path === "/api/chat" && method === "POST") {
+            const ctx = await requireSession(req);
+            if (!ctx) return;
+            if (!router) {
+              json(res, 503, { error: "model routing is not configured" });
+              return;
+            }
+            const body = JSON.parse(await readBody(req)) as { text?: string };
+            const text = body.text ?? "";
+            if (text.trim().length === 0) {
+              json(res, 400, { error: "text is required" });
+              return;
+            }
+            const routed = await router.complete(ctx, { messages: [{ role: "user", content: text }], tools: [] });
+            json(res, 200, { reply: routed.completion.content, route: routed.route, provider: routed.provider, model: routed.model });
+            return;
+          }
+
+          json(res, 404, { error: "not found" });
+          return;
+        } catch (error) {
+          if (error instanceof NoModelKeyError) {
+            json(res, 402, { error: "no_model_key", providers: error.providers });
+            return;
+          }
+          if (error instanceof AllRoutesFailedError) {
+            json(res, 429, { error: "all_routes_failed", tried: error.tried });
+            return;
+          }
+          const status = typeof (error as { status?: unknown }).status === "number" ? (error as { status: number }).status : 400;
+          json(res, status, { error: (error as Error).message });
+          return;
+        }
       }
 
       if (method === "GET" && !path.startsWith("/v1/")) {

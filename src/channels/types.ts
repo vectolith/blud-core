@@ -7,6 +7,7 @@ export type ChannelId =
   | "whatsapp"
   | "api"
   | "twilio"
+  | "imessage"
   | "cron"
   | "linear";
 

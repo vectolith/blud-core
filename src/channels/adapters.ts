@@ -377,6 +377,68 @@ function twilioAdapter(env: Env): ChannelAdapter {
   };
 }
 
+/* --------------------------------------------------------------- iMessage */
+
+/**
+ * iMessage via Sendblue (https://docs.sendblue.com). Outbound is a REST POST
+ * authenticated with the sb-api-key-id / sb-api-secret-key pair; inbound and
+ * delivery status arrive as webhooks, authenticated here with a shared secret
+ * header compared in constant time.
+ */
+function imessageAdapter(env: Env): ChannelAdapter {
+  const provider = () => env.BLUD_IMESSAGE_PROVIDER ?? "sendblue";
+  const webhookHeader = () => (env.BLUD_IMESSAGE_WEBHOOK_HEADER ?? "sb-webhook-secret").toLowerCase();
+
+  return {
+    id: "imessage",
+    async verify(headers) {
+      const secret = need(env, "BLUD_IMESSAGE_WEBHOOK_SECRET");
+      const provided = headers.get(webhookHeader()) ?? "";
+      if (!safeEqual(secret, provided)) throw new Error("imessage webhook secret mismatch");
+    },
+    async parse(_headers, rawBody) {
+      const payload = JSON.parse(rawBody) as {
+        content?: string;
+        is_outbound?: boolean;
+        status?: string;
+        message_handle?: string;
+        from_number?: string;
+        to_number?: string;
+        number?: string;
+      };
+      // Delivery/status callbacks carry no content and are not user messages.
+      if (payload.is_outbound === true || typeof payload.content !== "string" || payload.content.trim() === "") return [];
+      const from = payload.from_number ?? payload.number ?? "";
+      if (!from) return [];
+      const out: InboundMessage[] = [
+        {
+          channel: "imessage",
+          externalId: "imessage:" + from,
+          replyTo: from,
+          text: payload.content,
+          userId: from
+        }
+      ];
+      return out;
+    },
+    async send(replyTo, text) {
+      if (provider() !== "sendblue") throw new Error("unsupported imessage provider: " + provider());
+      const keyId = need(env, "BLUD_IMESSAGE_API_KEY_ID");
+      const apiSecret = need(env, "BLUD_IMESSAGE_API_SECRET");
+      const from = need(env, "BLUD_IMESSAGE_NUMBER");
+      const response = await postJson(
+        "https://api.sendblue.co/api/send-message",
+        { number: from, to_number: replyTo, content: text },
+        { "sb-api-key-id": keyId, "sb-api-secret-key": apiSecret }
+      );
+      if (!response.ok) {
+        const detail = await response.text().catch(() => "");
+        throw new Error("imessage send failed: " + response.status + " " + detail.slice(0, 300));
+      }
+    }
+  };
+}
+
 /* ----------------------------------------------------------------- Linear */
 
 function linearAdapter(env: Env): ChannelAdapter {
@@ -436,6 +498,7 @@ export function buildAdapters(env: Env): Map<string, ChannelAdapter> {
     teamsAdapter(env),
     whatsappAdapter(env),
     twilioAdapter(env),
+    imessageAdapter(env),
     linearAdapter(env)
   ];
   return new Map(adapters.map((adapter) => [adapter.id, adapter]));

@@ -20,6 +20,15 @@ export interface Store {
   remove(table: string, id: string): Promise<boolean>;
   compact(table: string): Promise<number>;
   drop(table: string): Promise<void>;
+  /**
+   * Atomically try to take a lease. Returns true when this caller now holds it
+   * (either because it was free, expired, or already ours), false when another
+   * owner holds an unexpired lease. This is what makes one scheduler tick run on
+   * exactly one replica when several share the same store.
+   */
+  claimLease(key: string, owner: string, leasedUntil: Date): Promise<boolean>;
+  /** Give a lease back early (only if we still own it). */
+  releaseLease(key: string, owner: string): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -36,9 +45,15 @@ interface LogRecord {
  * tear the final line; torn lines are skipped on load. Compaction rewrites the
  * live set into a temp file and atomically renames it over the log.
  */
+interface LeaseRecord {
+  owner: string;
+  leasedUntil: number;
+}
+
 export class FileStore implements Store {
   private readonly root: string;
   private readonly tables = new Map<string, Map<string, Entity>>();
+  private readonly leases = new Map<string, LeaseRecord>();
 
   constructor(root: string) {
     this.root = root;
@@ -48,7 +63,54 @@ export class FileStore implements Store {
     await mkdir(this.root, { recursive: true });
     const entries = await readdir(this.root).catch(() => [] as string[]);
     for (const name of entries) {
+      if (name.startsWith("_")) continue;
       await this.loadTable(name);
+    }
+    await this.loadLeases();
+  }
+
+  private leasePath(): string {
+    return join(this.root, "_scheduler_leases.json");
+  }
+
+  private async loadLeases(): Promise<void> {
+    const text = await readFile(this.leasePath(), "utf8").catch(() => "");
+    if (!text.trim()) return;
+    try {
+      const parsed = JSON.parse(text) as Record<string, LeaseRecord>;
+      for (const [key, record] of Object.entries(parsed)) {
+        if (record && typeof record.owner === "string" && typeof record.leasedUntil === "number") {
+          this.leases.set(key, record);
+        }
+      }
+    } catch {
+      return;
+    }
+  }
+
+  private async saveLeases(): Promise<void> {
+    const target = this.leasePath();
+    const temp = target + ".tmp";
+    await mkdir(this.root, { recursive: true });
+    await writeFile(temp, JSON.stringify(Object.fromEntries(this.leases)), "utf8");
+    await rename(temp, target);
+  }
+
+  /** In-process atomic (the check and set happen before any await) and persisted to disk. */
+  async claimLease(key: string, owner: string, leasedUntil: Date): Promise<boolean> {
+    const existing = this.leases.get(key);
+    const now = Date.now();
+    if (existing && existing.leasedUntil > now && existing.owner !== owner) return false;
+    this.leases.set(key, { owner, leasedUntil: leasedUntil.getTime() });
+    await this.saveLeases();
+    return true;
+  }
+
+  async releaseLease(key: string, owner: string): Promise<void> {
+    const existing = this.leases.get(key);
+    if (existing && existing.owner === owner) {
+      this.leases.delete(key);
+      await this.saveLeases();
     }
   }
 

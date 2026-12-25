@@ -64,7 +64,7 @@ if (url) {
           const result = await client.query<{ count: string }>(
             "select count(*)::text as count from " + ns + "_migrations"
           );
-          assert.equal(result.rows[0]?.count, "1");
+          assert.equal(result.rows[0]?.count, "2");
         } finally {
           await client.end();
         }

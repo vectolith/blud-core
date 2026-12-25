@@ -35,6 +35,28 @@ export interface StoreConfig {
   namespace: string;
 }
 
+export interface ByokConfig {
+  enabled: boolean;
+  defaultProvider: string;
+  /** 32-byte base64 key used for AES-256-GCM at rest. Required in production. */
+  encryptionSecret: string;
+}
+
+export interface PoolConfig {
+  enabled: boolean;
+  /** provider:key entries, comma separated. */
+  keys: string;
+  dailyRequests: number;
+  dailyTokens: number;
+  perTenantDaily: number;
+}
+
+export interface SelfModelConfig {
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+}
+
 export interface Config {
   host: string;
   port: number;
@@ -46,6 +68,9 @@ export interface Config {
   exec: ExecConfig;
   fetch: FetchConfig;
   store: StoreConfig;
+  byok: ByokConfig;
+  pool: PoolConfig;
+  selfModel: SelfModelConfig;
   env: Record<string, string | undefined>;
 }
 
@@ -66,7 +91,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
   const provider = env.BLUD_MODEL_PROVIDER === "echo" ? "echo" : "openai";
   const kind: StoreKind = env.BLUD_STORE === "postgres" ? "postgres" : "file";
 
-  return {
+  const config: Config = {
     host: env.BLUD_HOST ?? "127.0.0.1",
     port: int(env.BLUD_PORT, 8080),
     dataDir: resolve(env.BLUD_DATA_DIR ?? "./data"),
@@ -98,6 +123,28 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
       poolMax: int(env.BLUD_DB_POOL_MAX, 10),
       namespace: env.BLUD_DB_NAMESPACE ?? "blud"
     },
+    byok: {
+      enabled: env.BLUD_BYOK_ENABLED !== "false",
+      defaultProvider: env.BLUD_BYOK_DEFAULT_PROVIDER ?? "gemini",
+      encryptionSecret: env.BLUD_KEY_ENCRYPTION_SECRET ?? ""
+    },
+    pool: {
+      enabled: env.BLUD_MODEL_POOL_ENABLED === "true",
+      keys: env.BLUD_MODEL_POOL_KEYS ?? "",
+      dailyRequests: int(env.BLUD_MODEL_POOL_DAILY_REQUESTS, 1000),
+      dailyTokens: int(env.BLUD_MODEL_POOL_DAILY_TOKENS, 2_000_000),
+      perTenantDaily: int(env.BLUD_MODEL_POOL_PER_TENANT_DAILY, 50)
+    },
+    selfModel: {
+      baseUrl: (env.BLUD_SELF_MODEL_BASE_URL ?? "").replace(/[/]+$/, ""),
+      apiKey: env.BLUD_SELF_MODEL_API_KEY ?? "",
+      model: env.BLUD_SELF_MODEL_ID ?? "ash-prime"
+    },
     env
   };
+
+  if (process.env.NODE_ENV === "production" && config.byok.enabled && config.byok.encryptionSecret.length === 0) {
+    throw new Error("BLUD_KEY_ENCRYPTION_SECRET is required in production when BYOK is enabled");
+  }
+  return config;
 }

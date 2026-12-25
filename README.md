@@ -19,9 +19,9 @@ It is closed source. See LICENSE.
   enforced, not optional.
 - Skills. Markdown files with front matter. Each declares the tools it unlocks;
   active skills are rendered into the system prompt.
-- Channels. Ten surfaces behind one interface: Slack, Google Chat, Discord,
-  Microsoft Teams, Web Chat, WhatsApp, API, Twilio, Cron, Linear. Every webhook
-  adapter verifies the platform signature before it trusts a byte.
+- Channels. Eleven surfaces behind one interface: Slack, Google Chat, Discord,
+  Microsoft Teams, Web Chat, WhatsApp, API, Twilio, iMessage, Cron, Linear. Every
+  webhook adapter verifies the platform signature before it trusts a byte.
 - Scheduler. A real 5-field cron parser and a once-per-minute ticker feeding
   agent turns and API-driven jobs.
 - Console. The channel screen ships in console/ and is served by the runtime
@@ -72,6 +72,7 @@ GET /v1/channels.
 | WhatsApp | webhook | X-Hub-Signature-256 HMAC-SHA256 |
 | API | http | bearer key |
 | Twilio | webhook | X-Twilio-Signature HMAC-SHA1 of URL + params |
+| iMessage | webhook (Sendblue) | sb-webhook-secret header shared secret |
 | Cron | schedule | internal scheduler |
 | Linear | webhook | Linear-Signature HMAC-SHA256 |
 

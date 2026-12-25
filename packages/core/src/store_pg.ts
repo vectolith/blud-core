@@ -41,6 +41,18 @@ export function migrations(namespace: string): Migration[] {
         ");",
         "create index if not exists " + entities + "_table_seq on " + entities + " (table_name, seq);"
       ].join("\n")
+    },
+    {
+      version: 2,
+      name: "scheduler-leases",
+      sql: [
+        "create table if not exists " + namespace + "_scheduler_leases (",
+        "  lease_key text primary key,",
+        "  owner text not null,",
+        "  leased_until timestamptz not null",
+        ");",
+        "create index if not exists " + namespace + "_scheduler_leases_until on " + namespace + "_scheduler_leases (leased_until);"
+      ].join("\n")
     }
   ];
 }
@@ -57,6 +69,7 @@ export class PostgresStore implements Store {
   private readonly entities: string;
   private readonly applied: string;
   private readonly migrations: Migration[];
+  private readonly leases: string;
   private schemaReady = false;
 
   constructor(options: PostgresStoreOptions) {
@@ -69,6 +82,7 @@ export class PostgresStore implements Store {
     });
     this.entities = namespace + "_entities";
     this.applied = namespace + "_migrations";
+    this.leases = namespace + "_scheduler_leases";
     this.migrations = migrations(namespace);
   }
 
@@ -155,6 +169,23 @@ export class PostgresStore implements Store {
   async drop(table: string): Promise<void> {
     await this.init();
     await this.pool.query("delete from " + this.entities + " where table_name = $1", [table]);
+  }
+
+  async claimLease(key: string, owner: string, leasedUntil: Date): Promise<boolean> {
+    await this.init();
+    const result = await this.pool.query(
+      "insert into " + this.leases + " (lease_key, owner, leased_until) values ($1, $2, $3) " +
+        "on conflict (lease_key) do update set owner = excluded.owner, leased_until = excluded.leased_until " +
+        "where " + this.leases + ".leased_until < now() " +
+        "returning owner",
+      [key, owner, leasedUntil.toISOString()]
+    );
+    return (result.rowCount ?? 0) > 0;
+  }
+
+  async releaseLease(key: string, owner: string): Promise<void> {
+    await this.init();
+    await this.pool.query("delete from " + this.leases + " where lease_key = $1 and owner = $2", [key, owner]);
   }
 
   async close(): Promise<void> {

@@ -6,7 +6,7 @@
   "description": "Blud agent runtime: packaged as @blud/transport, @blud/transports, @blud/computer, @blud/skills, @blud/core and @blud/runtime.",
   "license": "SEE LICENSE IN LICENSE",
   "engines": {
-    "node": ">=22"
+    "node": ">=26"
   },
   "workspaces": [
     "packages/*"

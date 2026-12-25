@@ -1,0 +1,19 @@
+[Unit]
+Description=blud agent runtime (Slack socket mode)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/blud
+EnvironmentFile=/opt/blud/.env
+ExecStart=/usr/bin/node packages/runtime/dist/src/main.js
+Restart=always
+RestartSec=5
+# A socket-mode worker that dies silently is the whole failure mode this file exists for.
+StartLimitIntervalSec=0
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

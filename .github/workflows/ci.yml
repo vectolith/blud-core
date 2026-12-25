@@ -72,7 +72,7 @@ jobs:
           export BLUD_DATABASE_URL=postgres://blud:blud@localhost:5432/blud
           export BLUD_DATA_DIR="$PWD/data" BLUD_WORKSPACE_DIR="$PWD/workspace"
 
-          node dist/src/runtime/main.js > daemon.log 2>&1 &
+          node packages/runtime/dist/src/main.js > daemon.log 2>&1 &
           pid=$!
           for i in $(seq 1 40); do
             curl -sf http://127.0.0.1:8080/healthz && break
@@ -92,7 +92,7 @@ jobs:
             -d '{"text":"ping"}' | grep -q 'blud echo: ping'
 
           kill "$pid"; wait "$pid" || true
-          node dist/src/runtime/main.js > daemon2.log 2>&1 &
+          node packages/runtime/dist/src/main.js > daemon2.log 2>&1 &
           pid=$!
           for i in $(seq 1 40); do
             curl -sf http://127.0.0.1:8080/healthz && break

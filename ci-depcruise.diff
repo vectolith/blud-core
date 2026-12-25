@@ -1,0 +1,32 @@
+--- .github/workflows/ci.yml	2026-12-05 22:48:07.481416882 +0000
++++ /tmp/ci.tmp	2026-12-05 22:48:31.328888472 +0000
+@@ -35,8 +35,10 @@
+         run: npm run typecheck
+       - name: Build
+         run: npm run build
+-      - name: Test (file and postgres stores)
++      - name: Test (file and postgres stores, plus the transport -> core integration test)
+         run: npm test
++      - name: Dependency direction (transports may not import core)
++        run: npm run depcruise
+ 
+   smoke:
+     runs-on: ubuntu-latest
+@@ -72,7 +74,7 @@
+           export BLUD_DATABASE_URL=postgres://blud:blud@localhost:5432/blud
+           export BLUD_DATA_DIR="$PWD/data" BLUD_WORKSPACE_DIR="$PWD/workspace"
+ 
+-          node dist/src/runtime/main.js > daemon.log 2>&1 &
++          node packages/runtime/dist/src/main.js > daemon.log 2>&1 &
+           pid=$!
+           for i in $(seq 1 40); do
+             curl -sf http://127.0.0.1:8080/healthz && break
+@@ -92,7 +94,7 @@
+             -d '{"text":"ping"}' | grep -q 'blud echo: ping'
+ 
+           kill "$pid"; wait "$pid" || true
+-          node dist/src/runtime/main.js > daemon2.log 2>&1 &
++          node packages/runtime/dist/src/main.js > daemon2.log 2>&1 &
+           pid=$!
+           for i in $(seq 1 40); do
+             curl -sf http://127.0.0.1:8080/healthz && break
